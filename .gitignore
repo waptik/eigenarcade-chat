@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+
+# Bun
+.bun/
+
+# Logs
+*.log
+
+# OS
+.DS_Store

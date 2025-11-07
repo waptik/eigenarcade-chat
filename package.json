@@ -1,0 +1,16 @@
+{
+  "name": "eigenarcade-chat",
+  "version": "1.0.0",
+  "description": "EigenArcade chat API client using viem for wallet signing",
+  "type": "module",
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "start": "bun run src/index.ts"
+  },
+  "dependencies": {
+    "viem": "^2.0.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  }
+}
