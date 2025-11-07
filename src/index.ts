@@ -1,6 +1,10 @@
-import { privateKeyToAccount, mnemonicToAccount } from "viem/accounts";
-// import { createWalletClient, http } from "viem";
-// import { mainnet } from "viem/chains";
+import {
+  privateKeyToAccount,
+  mnemonicToAccount,
+  HDAccount,
+} from "viem/accounts";
+import { createWalletClient, http, PrivateKeyAccount } from "viem";
+import { base } from "viem/chains";
 
 interface GrantMessageResponse {
   success: boolean;
@@ -21,9 +25,6 @@ const SERVER_URL = "https://determinal-api.eigenarcade.com";
 const PRIVATE_KEY = process.env.PRIVATE_KEY;
 const MNEMONIC = process.env.MNEMONIC;
 const ACCOUNT_ADDRESS = process.env.ACCOUNT_ADDRESS;
-const ACCOUNT_INDEX = process.env.ACCOUNT_INDEX
-  ? parseInt(process.env.ACCOUNT_INDEX, 10)
-  : 0;
 
 if (!PRIVATE_KEY && !MNEMONIC) {
   throw new Error(
@@ -38,15 +39,92 @@ if (PRIVATE_KEY && MNEMONIC) {
 }
 
 /**
- * Creates an account from either a private key or mnemonic phrase
+ * Searches for an account matching the target address using various derivation paths
+ * Uniswap Wallet and other wallets may use different derivation path patterns
  */
-function createAccount() {
+function findAccountForAddress(
+  mnemonic: string,
+  targetAddress: string,
+  maxSearch: number = 50
+): { account: HDAccount; path: string; index: number; pattern: string } | null {
+  const targetAddrLower = targetAddress.toLowerCase();
+
+  // Try different derivation path patterns that wallets commonly use
+  const pathPatterns = [
+    {
+      name: "Standard BIP44",
+      description: "m/44'/60'/0'/0/{index}",
+      pattern: (i: number) => `m/44'/60'/0'/0/${i}`,
+    },
+    {
+      name: "Account Index Variant",
+      description: "m/44'/60'/{index}'/0/0",
+      pattern: (i: number) => `m/44'/60'/${i}'/0/0`,
+    },
+    {
+      name: "Change Index Variant",
+      description: "m/44'/60'/0'/{index}/0",
+      pattern: (i: number) => `m/44'/60'/0'/${i}/0`,
+    },
+    {
+      name: "Hardened Address Index",
+      description: "m/44'/60'/0'/0'/{index}",
+      pattern: (i: number) => `m/44'/60'/0'/0'/${i}`,
+    },
+  ];
+
+  for (const { name, description, pattern } of pathPatterns) {
+    for (let i = 0; i < maxSearch; i++) {
+      try {
+        const path = pattern(i) as `m/44'/60'/${string}`;
+        // Use mnemonicToAccount with the path option
+        const account = mnemonicToAccount(mnemonic, { path });
+
+        if (account.address.toLowerCase() === targetAddrLower) {
+          return {
+            account,
+            path,
+            index: i,
+            pattern: `${name} (${description})`,
+          };
+        }
+      } catch (error) {
+        // Continue to next path/index if derivation fails
+        continue;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Creates an account from either a private key or mnemonic phrase
+ * If ACCOUNT_ADDRESS is provided with mnemonic, searches for matching account
+ */
+function createAccount(): PrivateKeyAccount | HDAccount {
   if (PRIVATE_KEY) {
     return privateKeyToAccount(PRIVATE_KEY as `0x${string}`);
   } else if (MNEMONIC) {
-    return mnemonicToAccount(MNEMONIC, {
-      accountIndex: ACCOUNT_INDEX,
-    });
+    // If ACCOUNT_ADDRESS is provided, search for matching account
+    if (ACCOUNT_ADDRESS) {
+      console.log(
+        `Searching for account matching address: ${ACCOUNT_ADDRESS}...`
+      );
+      const found = findAccountForAddress(MNEMONIC, ACCOUNT_ADDRESS);
+      if (found) {
+        console.log(`Found matching account using pattern: ${found.pattern}`);
+        console.log(`Account path: ${found.path} (index: ${found.index})`);
+        return found.account;
+      } else {
+        throw new Error(
+          `Could not find account matching address ${ACCOUNT_ADDRESS} in common derivation paths. ` +
+            `Please verify your mnemonic and address are correct, or use PRIVATE_KEY instead.`
+        );
+      }
+    }
+    // Default: use standard mnemonicToAccount (index 0)
+    return mnemonicToAccount(MNEMONIC);
   }
   throw new Error("Unable to create account");
 }
@@ -104,8 +182,25 @@ async function callChatCompletions(
 // Complete flow
 async function main() {
   const account = createAccount();
+  console.log("[main] >> Account address:", account.address);
+
   // Use provided address or derive from account
   const walletAddress = ACCOUNT_ADDRESS || account.address;
+
+  // Validate that account address matches wallet address
+  if (
+    ACCOUNT_ADDRESS &&
+    account.address.toLowerCase() !== ACCOUNT_ADDRESS.toLowerCase()
+  ) {
+    throw new Error(
+      `Account address mismatch! ` +
+        `Expected: ${ACCOUNT_ADDRESS}, ` +
+        `Got: ${account.address}. ` +
+        `Please verify your mnemonic and ACCOUNT_ADDRESS are correct.`
+    );
+  }
+
+  console.log(`[main] >> Using wallet address: ${walletAddress}`);
 
   // Step 0: Check grant status first
   console.log("Step 0: Checking grant status...");
